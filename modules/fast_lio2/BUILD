@@ -1,18 +1,16 @@
 load("@flatbuffers//:build_defs.bzl", "flatbuffer_cc_library")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("@wheelos_core//runtime:runtime.bzl", "runtime_module")
 
 package(default_visibility = ["//visibility:public"])
+
+exports_files(["conf/cyber.pb.conf"])
 
 FAST_LIO2_COPTS = [
     "-std=c++17",
     "-fopenmp",
-    "-DEIGEN_MAX_ALIGN_BYTES=32",
     '-DMODULE_NAME=\\"fast_lio2\\"',
     '-DROOT_DIR=\\\"/tmp/whl_fast_lio2/\\\"',
-    "-Imodules/fast_lio2/core",
-    "-Imodules/fast_lio2/core/include",
-    "-Imodules/fast_lio2/core/include/LI_init",
-    "-Imodules/fast_lio2/core/include/ikd-Tree",
 ]
 
 FAST_LIO2_LINKOPTS = [
@@ -42,6 +40,12 @@ cc_library(
         "core/ros_compat.h",
     ],
     copts = FAST_LIO2_COPTS,
+    includes = [
+        "core",
+        "core/include",
+        "core/include/LI_init",
+        "core/include/ikd-Tree",
+    ],
     deps = [
         "//modules/fast_lio2/proto:fast_lio2_pointcloud_wire",
         "//modules/fast_lio2/proto:fast_lio2_runtime_conf_cc_proto",
@@ -150,6 +154,17 @@ cc_binary(
     linkshared = True,
     linkstatic = False,
     deps = [":fast_lio2_component_lib"],
+)
+
+runtime_module(
+    name = "module",
+    components = [":libfast_lio2_component.so"],
+    files = {
+        "conf/fast_lio2.pb.txt": "conf/fast_lio2/fast_lio2.pb.txt",
+        "dag/fast_lio2.dag": "dag/fast_lio2/fast_lio2.dag",
+        "launch/fast_lio2.launch": "launch/fast_lio2/fast_lio2.launch",
+    },
+    module_name = "fast_lio2",
 )
 
 filegroup(

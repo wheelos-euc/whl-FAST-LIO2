@@ -27,7 +27,7 @@ vcs import --shallow pkgs < deps.repos
 
 tools/bazelw build --config=dev --jobs=2 \
   --per_file_copt='modules/fast_lio2/.*@-O3' \
-  //modules/fast_lio2:libfast_lio2_component.so //:core_tools
+  //:fast_lio2_runtime
 ```
 
 `--config=dev` selects the local WheelOS dependencies and toolchain; it does
@@ -44,22 +44,32 @@ vcs status pkgs
 vcs pull pkgs
 tools/bazelw build --config=dev --jobs=2 \
   --per_file_copt='modules/fast_lio2/.*@-O3' \
-  //modules/fast_lio2:libfast_lio2_component.so //:core_tools
+  //:fast_lio2_runtime
 ```
 
 This project uses Bazel 8.8.1. It uses no `git_override`; Core's transitive
 Fast-CDR/Fast-DDS modules use the patched WheelOS registry versions.
+PCL `1.15.1.bcr.4` includes the BCR Eigen allocator-detection correction.
+Do not override Eigen alignment only for FAST-LIO2: it must share the
+dependency graph's allocator configuration with PCL.
+Installed runtimes require Python 3.10 and the platform C++ runtime, including
+`libgomp1` for OpenMP on Ubuntu 22.04.
+When using tools or components from another runtime, coordinate the common
+`conf/cyber.pb.conf` explicitly: cross-process transport and SHM notifier must
+agree, along with domain, network, clock and message schemas. Include the common
+configuration directory in each process's `WHEELOS_CONFIG_ROOT`; product
+defaults are not automatically merged.
 
 ### 2. Inspect the record and sensor configuration
 
 ```bash
-source scripts/env.sh
+source bazel-bin/fast_lio2_runtime/bin/setup.bash
 cyber_recorder info /absolute/path/to/input.record.00000
-mkdir -p data artifacts/record-map
-cp modules/fast_lio2/conf/fast_lio2.pb.txt data/sensor.pb.txt
+mkdir -p data/conf/fast_lio2 artifacts/record-map
+cp modules/fast_lio2/conf/fast_lio2.pb.txt data/conf/fast_lio2/fast_lio2.pb.txt
 ```
 
-Edit `data/sensor.pb.txt`:
+Edit `data/conf/fast_lio2/fast_lio2.pb.txt`:
 
 | Setting | Requirement |
 | --- | --- |
@@ -73,32 +83,12 @@ Coordinates are metres, angular velocity is rad/s and acceleration is m/s².
 Do not replay with unknown clock, unit or frame semantics. See the
 [sensor contract](docs/sensors/fast_lio2_sensor_contract.md).
 
-### 3. Generate launch assets
-
-```bash
-source scripts/env.sh
-
-python3 tools/prepare_apollo_host_run.py \
-  --apollo_root "$PWD" \
-  --config_template "$PWD/data/sensor.pb.txt" \
-  --dag_template "$PWD/modules/fast_lio2/dag/fast_lio2.dag" \
-  --module_library "$PWD/bazel-bin/modules/fast_lio2/libfast_lio2_component.so" \
-  --mainboard_binary "$(command -v mainboard)" \
-  --cyber_recorder_binary "$(command -v cyber_recorder)" \
-  --record_path /absolute/path/to/input.record.00000 \
-  --play_rate 0.25 \
-  --output_dir "$PWD/artifacts/record-map"
-```
-
-Keep launch assets inside the repository. Current Core rejects
-configuration and DAG paths outside its software root.
-
-### 4. Record and replay
+### 3. Record and replay
 
 Open three terminals and source the environment in each:
 
 ```bash
-source scripts/env.sh
+source bazel-bin/fast_lio2_runtime/bin/setup.bash
 ```
 
 Terminal 1: record the mapping outputs.
@@ -115,7 +105,7 @@ cyber_recorder record -o artifacts/record-map/mapping.record \
 Terminal 2: start FAST-LIO2.
 
 ```bash
-mainboard -d "$PWD/artifacts/record-map/fast_lio2.host.dag"
+WHEELOS_CONFIG_ROOT="$PWD/data" mainboard -d dag/fast_lio2/fast_lio2.dag
 ```
 
 Wait for:
@@ -151,8 +141,7 @@ cyber_recorder info artifacts/record-map/mapping.record.00000
 | `/metrics` | Processed/matched counts, drops, residual, latency and extrinsic estimate. |
 
 A complete map requires combining all registered scans.
-PCD, trajectory and preview export is an offline step; the launch helper does
-not export it automatically.
+PCD, trajectory and preview export is an offline step.
 
 Keep private records and sensor profiles under `data/` and generated output
 under `artifacts/`. Successful replay verifies runtime connectivity, not map
@@ -162,12 +151,20 @@ accuracy or extrinsic calibration.
 
 ```bash
 tools/bazelw test --config=dev \
+  --test_env=LD_LIBRARY_PATH= \
   //modules/fast_lio2:fast_lio2_runtime_core_test \
   //modules/fast_lio2:pointcloud_view_adapter_test \
   //modules/fast_lio2:vanjee_imu_adapter_test \
   //modules/fast_lio2:raw_imu_adapter_test \
   //modules/fast_lio2:corrected_imu_adapter_test
 ```
+
+`tests/runtime_replay_test.py` is the artifact-only replay check used by Core's
+`runtime-products` CI workflow. It generates a stationary three-plane room
+from the existing core-test geometry and source-owned protobuf descriptors,
+then checks mixed-runtime and combined-product execution. It does not use
+private recordings or start hardware. Its result is an installation and
+synthetic replay regression, not a real-world map-quality result.
 
 Reference documentation:
 

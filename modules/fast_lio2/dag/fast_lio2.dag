@@ -1,10 +1,10 @@
 module_config {
-    module_library : "__MODULE_LIBRARY__"
+    module_library : "lib/components/fast_lio2/libfast_lio2_component.so"
     components {
       class_name : "FastLio2Component"
       config {
         name : "fast_lio2"
-        config_file_path : "__CONFIG_FILE__"
+        config_file_path : "conf/fast_lio2/fast_lio2.pb.txt"
       }
     }
 }

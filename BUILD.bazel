@@ -1,4 +1,13 @@
+load("@wheelos_core//runtime:product.bzl", "runtime_product")
+
 package(default_visibility = ["//visibility:public"])
+
+runtime_product(
+    name = "fast_lio2_runtime",
+    cyber_conf = "//modules/fast_lio2:conf/cyber.pb.conf",
+    default_dag = "dag/fast_lio2/fast_lio2.dag",
+    modules = ["//modules/fast_lio2:module"],
+)
 
 alias(
     name = "mainboard",

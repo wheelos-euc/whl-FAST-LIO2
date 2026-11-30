@@ -69,10 +69,8 @@ versions must satisfy the upgraded modules' toolchain requirements; the old
 Protobuf override is not retained. Common/Transform and hardware modules are
 not dependencies of this runtime and are not imported.
 
-The supported workflow is source development, not an assumed registry-only
-release. Source `scripts/env.sh` in each terminal to select the built Core
-tools and the module's CPU/local-SHM configuration; it does not edit Core's
-source defaults or require an iceoryx daemon. Record the exact VCS revisions
+Source `bazel-bin/fast_lio2_runtime/bin/setup.bash` in each terminal to select
+the product runtime. Record the exact VCS revisions
 with replay evidence; a moving branch is not a reproducible source pin.
 
 The supplied profile uses one Cyber scheduler worker. During the upgraded
@@ -82,9 +80,8 @@ The single-worker profile is a tested workaround, not a general Core
 concurrency fix or a real-time throughput qualification. FAST-LIO2 processing
 still runs on the component's separate worker.
 
-Core enforces its software-root boundary for DAG/configuration paths.
-`scripts/env.sh` sets that root to this repository; generate launch assets
-under repository-local `artifacts/`, not an unrelated absolute output path.
+Runtime-relative DAG/configuration keys support `WHEELOS_CONFIG_ROOT`
+overlays; explicit absolute and `./` or `../` paths select files directly.
 
 Wait for the component's started message and all selected recorder channels
 before playback. Loading the upgraded shared library can outlast a fixed

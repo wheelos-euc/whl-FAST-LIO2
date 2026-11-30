@@ -1,0 +1,14 @@
+load(":replay_schema.bzl", "replay_schema")
+
+replay_schema(
+    name = "runtime_replay_schema",
+    testonly = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/fast_lio2/proto:fast_lio2_metrics_proto",
+        "@wheelos_core//cyber/proto:proto_desc_proto",
+        "@wheelos_msgs//wheelos_msgs/localization_msgs:localization_proto",
+        "@wheelos_msgs//wheelos_msgs/sensor_msgs:imu_proto",
+        "@wheelos_msgs//wheelos_msgs/sensor_msgs:pointcloud_proto",
+    ],
+)

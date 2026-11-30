@@ -4,11 +4,19 @@ module(
 )
 
 bazel_dep(name = "rules_cc", version = "0.2.26")
+bazel_dep(name = "rules_python", version = "2.4.1")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.10",
+)
+
 bazel_dep(name = "protobuf", version = "36.2", repo_name = "com_google_protobuf")
 bazel_dep(name = "grpc", version = "1.76.0", repo_name = "com_github_grpc_grpc")
 bazel_dep(name = "eigen", version = "3.4.0.bcr.3")
 bazel_dep(name = "flatbuffers", version = "25.12.19.bcr.1")
-bazel_dep(name = "pcl", version = "1.15.0.bcr.2", repo_name = "local_config_pcl")
+bazel_dep(name = "pcl", version = "1.15.1.bcr.4", repo_name = "local_config_pcl")
 bazel_dep(name = "ceres-solver", version = "2.2.0", repo_name = "remote_ceres")
 bazel_dep(name = "wheelos_core", version = "1.0.6")
 bazel_dep(name = "wheelos_msgs", version = "0.1.6")
