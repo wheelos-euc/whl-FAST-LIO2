@@ -6,7 +6,7 @@ runtime_product(
     name = "fast_lio2_runtime",
     cyber_conf = "//modules/fast_lio2:conf/cyber.pb.conf",
     default_dag = "dag/fast_lio2/fast_lio2.dag",
-    modules = ["//modules/fast_lio2:module"],
+    modules = ["//modules/fast_lio2"],
 )
 
 alias(

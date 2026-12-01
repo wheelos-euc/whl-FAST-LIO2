@@ -157,14 +157,11 @@ cc_binary(
 )
 
 runtime_module(
-    name = "module",
+    name = "fast_lio2",
     components = [":libfast_lio2_component.so"],
-    files = {
-        "conf/fast_lio2.pb.txt": "conf/fast_lio2/fast_lio2.pb.txt",
-        "dag/fast_lio2.dag": "dag/fast_lio2/fast_lio2.dag",
-        "launch/fast_lio2.launch": "launch/fast_lio2/fast_lio2.launch",
-    },
-    module_name = "fast_lio2",
+    confs = ["conf/fast_lio2.pb.txt"],
+    dags = ["dag/fast_lio2.dag"],
+    launches = ["launch/fast_lio2.launch"],
 )
 
 filegroup(
