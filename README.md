@@ -23,31 +23,26 @@ Run commands from the repository root.
 
 ```bash
 mkdir -p pkgs
-vcs import --shallow pkgs < deps.repos
+vcs import pkgs < deps.repos
 
-tools/bazelw build --config=dev --jobs=2 \
-  --per_file_copt='modules/fast_lio2/.*@-O3' \
-  //:fast_lio2_runtime
+python3 tools/check_build.py --dev
+tools/bazelw build --config=dev --config=release --jobs=2 //:fast_lio2_runtime
 ```
 
-`--config=dev` selects the local WheelOS dependencies and toolchain; it does
-not enable compiler optimization. Bazel's default `fastbuild` leaves the
-FAST-LIO2 C++ hot path unoptimized, so retain the `--per_file_copt` option for
-record replay and runtime builds. It applies `-O3` to sources under
-`modules/fast_lio2/` without changing optimization for unrelated targets.
+`--config=dev` selects the local WheelOS dependencies and toolchain;
+`--config=release` enables optimization. `deps.repos` pins Core and WheelOS
+Msgs in ignored `pkgs/`. When changing a pin, update both the manifest and
+the corresponding override in `MODULE.bazel`, then refresh the lockfile.
+`check_build.py --dev` detects mismatched checkout revisions without modifying
+them and warns about local changes. Local overrides are for development.
+`vcs import` can change existing dependency checkouts; inspect their status
+before importing. A downstream application's root module must
+also select this Core revision or a newer compatible release: Bzlmod overrides
+in dependency modules are not inherited.
 
-`deps.repos` imports only Core and WheelOS Msgs into ignored `pkgs/`.
-After dependency updates:
-
-```bash
-vcs status pkgs
-vcs pull pkgs
-tools/bazelw build --config=dev --jobs=2 \
-  --per_file_copt='modules/fast_lio2/.*@-O3' \
-  //:fast_lio2_runtime
-```
-
-This project uses Bazel 8.8.1. It uses no `git_override`; Core's transitive
+This project uses Bazel 8.8.1. Core and Msgs are pinned to Git commits; the
+Core pin is needed until a registry release provides the new runtime contract.
+Core's transitive
 Fast-CDR/Fast-DDS modules use the patched WheelOS registry versions.
 PCL `1.15.1.bcr.4` includes the BCR Eigen allocator-detection correction.
 Do not override Eigen alignment only for FAST-LIO2: it must share the
@@ -57,8 +52,7 @@ Installed runtimes require Python 3.10 and the platform C++ runtime, including
 When using tools or components from another runtime, coordinate the common
 `conf/cyber.pb.conf` explicitly: cross-process transport and SHM notifier must
 agree, along with domain, network, clock and message schemas. Include the common
-configuration directory in each process's `WHEELOS_CONFIG_ROOT`; product
-defaults are not automatically merged.
+configuration in each runtime; product defaults are not automatically merged.
 
 ### 2. Inspect the record and sensor configuration
 
@@ -66,10 +60,12 @@ defaults are not automatically merged.
 source bazel-bin/fast_lio2_runtime/bin/setup.bash
 cyber_recorder info /absolute/path/to/input.record.00000
 mkdir -p data/conf/fast_lio2 artifacts/record-map
-cp modules/fast_lio2/conf/fast_lio2.pb.txt data/conf/fast_lio2/fast_lio2.pb.txt
+cp "$WHEELOS_RUNTIME_ROOT/conf/fast_lio2/fast_lio2.pb.txt" data/conf/fast_lio2/fast_lio2.pb.txt
+cp "$WHEELOS_RUNTIME_ROOT/dag/fast_lio2/fast_lio2.dag" data/fast_lio2.dag
 ```
 
-Edit `data/conf/fast_lio2/fast_lio2.pb.txt`:
+For an installed package, source `/opt/wheelos/fast_lio2/bin/setup.bash`
+instead. Edit `data/conf/fast_lio2/fast_lio2.pb.txt`:
 
 | Setting | Requirement |
 | --- | --- |
@@ -78,10 +74,18 @@ Edit `data/conf/fast_lio2/fast_lio2.pb.txt`:
 | `initial_rotation_lidar_to_imu_*` | Complete quaternion; `qw = 1` represents identity rotation. |
 | `initial_translation_lidar_to_imu_*` | Metres, using `p_imu = R_li * p_lidar + t_li`. |
 | `extrinsic_est_en` | `true` estimates from the initial extrinsic; `false` keeps it fixed. Neither option validates calibration. |
+| `publish_map` | Set to `true` to publish the `/map` topic; the default is `false`. |
 
 Coordinates are metres, angular velocity is rad/s and acceleration is m/s².
-Do not replay with unknown clock, unit or frame semantics. See the
+The packaged configuration deliberately omits all seven extrinsic values and
+the component refuses to start until they are explicitly configured. Add
+`initial_rotation_lidar_to_imu_qx`, `_qy`, `_qz`, `_qw` and
+`initial_translation_lidar_to_imu_x`, `_y`, `_z` using the full field names
+and verified sensor values. Do not replay with unknown clock, unit or frame
+semantics. See the
 [sensor contract](docs/sensors/fast_lio2_sensor_contract.md).
+In `data/fast_lio2.dag`, replace `config_file_path` with the absolute path to
+`data/conf/fast_lio2/fast_lio2.pb.txt`. The installed runtime is not modified.
 
 ### 3. Record and replay
 
@@ -90,6 +94,9 @@ Open three terminals and source the environment in each:
 ```bash
 source bazel-bin/fast_lio2_runtime/bin/setup.bash
 ```
+
+For an installed package, source `/opt/wheelos/fast_lio2/bin/setup.bash`
+in each terminal instead.
 
 Terminal 1: record the mapping outputs.
 
@@ -105,7 +112,7 @@ cyber_recorder record -o artifacts/record-map/mapping.record \
 Terminal 2: start FAST-LIO2.
 
 ```bash
-WHEELOS_CONFIG_ROOT="$PWD/data" mainboard -d dag/fast_lio2/fast_lio2.dag
+mainboard -d "$PWD/data/fast_lio2.dag"
 ```
 
 Wait for:
@@ -137,11 +144,24 @@ cyber_recorder info artifacts/record-map/mapping.record.00000
 | --- | --- |
 | `/pose`, `/odometry` | Scan-matched pose and odometry. |
 | `/cloud_registered` | Scans already transformed into the map frame. |
-| `/map` | Periodic local ikd-tree snapshots, not a complete map. |
+| `/map` | When enabled, periodic local ikd-tree snapshots, not a complete map. |
 | `/metrics` | Processed/matched counts, drops, residual, latency and extrinsic estimate. |
 
 A complete map requires combining all registered scans.
-PCD, trajectory and preview export is an offline step.
+PCD, trajectory and preview export is an offline step:
+
+```bash
+source bazel-bin/fast_lio2_runtime/bin/setup.bash
+python3 tools/inspect_mapping.py \
+  --records artifacts/record-map \
+  --schemas bazel-bin/tests/runtime_replay_schema.pb \
+  --outdir artifacts/record-map/report \
+  --video
+```
+
+Add `--max-range 20` for indoor recordings with glass facades or distant
+outliers, and use `--slice-band Z_MIN Z_MAX` to adjust the time-colored
+horizontal slice relative to median pose height.
 
 Keep private records and sensor profiles under `data/` and generated output
 under `artifacts/`. Successful replay verifies runtime connectivity, not map
@@ -152,19 +172,60 @@ accuracy or extrinsic calibration.
 ```bash
 tools/bazelw test --config=dev \
   --test_env=LD_LIBRARY_PATH= \
+  //tests:runtime_archive_test \
   //modules/fast_lio2:fast_lio2_runtime_core_test \
   //modules/fast_lio2:pointcloud_view_adapter_test \
   //modules/fast_lio2:vanjee_imu_adapter_test \
   //modules/fast_lio2:raw_imu_adapter_test \
   //modules/fast_lio2:corrected_imu_adapter_test
+
+cmake -S . -B build && cmake --build build -j2
+ctest --test-dir build --output-on-failure
 ```
 
-`tests/runtime_replay_test.py` is the artifact-only replay check used by Core's
-`runtime-products` CI workflow. It generates a stationary three-plane room
-from the existing core-test geometry and source-owned protobuf descriptors,
-then checks mixed-runtime and combined-product execution. It does not use
-private recordings or start hardware. Its result is an installation and
-synthetic replay regression, not a real-world map-quality result.
+`tests/runtime_replay_test.py` exercises one installed or extracted runtime
+using a synthetic stationary room and source-owned protobuf descriptors.
+The optional `--combined` mode also loads the Vanjee driver library without
+starting hardware. Run it in a private IPC/network environment with the
+selected runtime's setup sourced. It is not a real-world map-quality test.
+The Core `runtime-products` workflow must be updated to invoke this
+single-product interface before it can validate this version.
+
+The [runtime package workflow](.github/workflows/runtime.yml) builds from the
+locked release graph, checks installation on minimal Ubuntu and replays the
+same deb in a separate container without network access. It retains the
+candidate, checksums and logs, not private records or mapping products.
+
+## Packaging
+
+On Ubuntu 22.04 x86_64, build the standalone runtime package with
+`python3 tools/check_build.py && tools/bazelw build --config=release //:fast_lio2_deb`.
+This uses the pinned Git sources and lockfile, not local `pkgs/` overrides.
+Install with `sudo apt install "$PWD/bazel-bin/fast_lio2_deb.deb"` and source
+`/opt/wheelos/fast_lio2/bin/setup.bash`. It contains Core tools
+and libraries as well as the component. For a product with sensor drivers,
+prefer assembling their `runtime_module` targets and FAST-LIO2 in one
+`runtime_product`, then archive and package that product. Each product owns
+its shared `conf/cyber.pb.conf`.
+
+`VERSION` controls the deb and CMake versions; keep the Bzlmod version in
+`MODULE.bazel` equal. A `v<VERSION>` tag runs the candidate checks and
+stages the tested bytes as a draft GitHub Release. Configure required
+reviewers and tag restrictions on GitHub's `release` environment. Review
+the draft and publish it manually without rebuilding. The package includes
+the project and vendored IKFoM/ikd-tree license texts; review the complete
+transitive third-party notices before public distribution.
+
+After a release is published, a user with GitHub CLI access can download and
+verify its assets before installation:
+
+```bash
+version=0.1.0  # Select the desired published version.
+gh release download "v$version" --dir artifacts/release
+(cd artifacts/release && sha256sum --check SHA256SUMS)
+sudo apt install "$PWD/artifacts/release/wheelos-fast-lio2_${version}_amd64.deb"
+source /opt/wheelos/fast_lio2/bin/setup.bash
+```
 
 Reference documentation:
 

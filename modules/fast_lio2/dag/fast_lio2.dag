@@ -1,5 +1,5 @@
 module_config {
-    module_library : "lib/components/fast_lio2/libfast_lio2_component.so"
+    module_library : "libfast_lio2_component.so"
     components {
       class_name : "FastLio2Component"
       config {

@@ -1,4 +1,19 @@
+load("@rules_python//python:defs.bzl", "py_test")
 load(":replay_schema.bzl", "replay_schema")
+
+platform(
+    name = "linux_arm64",
+    constraint_values = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:linux",
+    ],
+)
+
+py_test(
+    name = "runtime_archive_test",
+    srcs = ["runtime_archive_test.py"],
+    data = ["//:fast_lio2_archive"],
+)
 
 replay_schema(
     name = "runtime_replay_schema",

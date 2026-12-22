@@ -2,8 +2,8 @@ repositories:
   core:
     type: git
     url: https://github.com/wheelos/core.git
-    version: main
+    version: ddcd9119b7b5d82f9f6ec51e88bb59ef0fa6f6c2
   wheelos_msgs:
     type: git
     url: https://github.com/wheelos/wheelos_msgs.git
-    version: main
+    version: 6b630e267d524b6617a2ed91fedcd960f06d4828

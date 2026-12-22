@@ -1,22 +1,76 @@
-load("@wheelos_core//runtime:product.bzl", "runtime_product")
+load("@rules_pkg//:pkg.bzl", "pkg_deb", "pkg_tar")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+load("@wheelos_core//runtime:runtime.bzl", "runtime_archive", "runtime_product")
 
 package(default_visibility = ["//visibility:public"])
 
 runtime_product(
     name = "fast_lio2_runtime",
     cyber_conf = "//modules/fast_lio2:conf/cyber.pb.conf",
-    default_dag = "dag/fast_lio2/fast_lio2.dag",
     modules = ["//modules/fast_lio2"],
+)
+
+runtime_archive(
+    name = "fast_lio2_archive",
+    runtime = ":fast_lio2_runtime",
+)
+
+pkg_tar(
+    name = "fast_lio2_deb_runtime",
+    package_dir = "/opt/wheelos/fast_lio2",
+    deps = [":fast_lio2_archive"],
+)
+
+pkg_files(
+    name = "fast_lio2_license_files",
+    srcs = [
+        "LICENSE",
+        "//modules/fast_lio2:core/include/IKFoM_toolkit/UPSTREAM_LICENSE",
+        "//modules/fast_lio2:core/include/ikd-Tree/UPSTREAM_LICENSE",
+    ],
+    prefix = "/usr/share/doc/wheelos-fast-lio2/licenses",
+    strip_prefix = strip_prefix.from_root(),
+)
+
+pkg_tar(
+    name = "fast_lio2_deb_data",
+    srcs = [":fast_lio2_license_files"],
+    deps = [":fast_lio2_deb_runtime"],
+)
+
+pkg_deb(
+    name = "fast_lio2_deb",
+    architecture = "amd64",
+    data = ":fast_lio2_deb_data",
+    depends = [
+        "libatomic1",
+        "libc6 (>= 2.35)",
+        "libgcc-s1",
+        "libgomp1",
+        "libstdc++6",
+        "libtinfo6",
+        "python3 (>= 3.10)",
+        "python3 (<< 3.11)",
+        "zlib1g",
+    ],
+    description = "WheelOS FAST-LIO2 standalone runtime",
+    maintainer = "WheelOS",
+    package = "wheelos-fast-lio2",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    version_file = "VERSION",
 )
 
 alias(
     name = "mainboard",
-    actual = "@wheelos_core//tools:mainboard",
+    actual = "@wheelos_core//cyber/mainboard",
 )
 
 alias(
     name = "cyber_recorder",
-    actual = "@wheelos_core//tools:cyber_recorder",
+    actual = "@wheelos_core//cyber/tools/cyber_recorder",
 )
 
 filegroup(

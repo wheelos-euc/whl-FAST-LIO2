@@ -1,0 +1,179 @@
+name: Runtime package
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check release identity
+        run: |
+          python3 -m unittest discover -s tests -p check_build_test.py
+          python3 tools/check_build.py
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            python3 tools/check_build.py --tag "$GITHUB_REF_NAME"
+          fi
+      - name: Test framework-independent contracts
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/contract-build"
+          cmake --build "$RUNNER_TEMP/contract-build" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/contract-build" --output-on-failure
+      - name: Prepare cache
+        run: mkdir -p "$RUNNER_TEMP/fast-ci"/{cache/repository,cache/disk,candidate,results}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/fast-ci/cache/repository
+            ${{ runner.temp }}/fast-ci/cache/disk
+          key: fast-lio2-${{ runner.arch }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'MODULE.bazel', '.github/workflows/runtime.yml') }}-${{ github.sha }}
+          restore-keys: fast-lio2-${{ runner.arch }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'MODULE.bazel', '.github/workflows/runtime.yml') }}-
+      - name: Build and test release candidate
+        run: |
+          docker run --rm --user 0:0 --entrypoint /bin/bash \
+            --tmpfs "/home/tester:uid=$(id -u),gid=$(id -g),mode=0700" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e HOME=/home/tester \
+            -v "$GITHUB_WORKSPACE:/workspace" -v "$RUNNER_TEMP/fast-ci:/ci" \
+            registry.cn-hangzhou.aliyuncs.com/wheelos/core@sha256:d4770392f9682bbf6de6fbca6abb9924f485457175d9baf31e5f2191fcb21000 \
+            /usr/local/bin/core-entrypoint bash -euc '
+              cd /workspace
+              tools/bazelw --output_user_root=/ci/cache/output test \
+                --config=release --jobs=2 \
+                --repository_cache=/ci/cache/repository --disk_cache=/ci/cache/disk \
+                --test_env=LD_LIBRARY_PATH= --test_output=errors \
+                //:fast_lio2_deb //tests:runtime_replay_schema //tests:runtime_archive_test \
+                //modules/fast_lio2:fast_lio2_runtime_core_test \
+                //modules/fast_lio2:pointcloud_view_adapter_test \
+                //modules/fast_lio2:vanjee_imu_adapter_test \
+                //modules/fast_lio2:raw_imu_adapter_test \
+                //modules/fast_lio2:corrected_imu_adapter_test
+              version="$(cat VERSION)"
+              cp -L bazel-bin/fast_lio2_deb.deb "/ci/candidate/wheelos-fast-lio2_${version}_amd64.deb"
+              cp -L bazel-bin/tests/runtime_replay_schema.pb /ci/candidate/schemas.pb
+              cp tests/runtime_replay_test.py /ci/candidate/
+              python3 tools/check_build.py --deb "/ci/candidate/wheelos-fast-lio2_${version}_amd64.deb"
+              {
+                printf "commit: %s\n" "$(git rev-parse HEAD)"
+                printf "version: %s\n" "$version"
+                printf "build_image: %s\n" "sha256:d4770392f9682bbf6de6fbca6abb9924f485457175d9baf31e5f2191fcb21000"
+                printf "runtime_image: %s\n" "sha256:74dbb0db55cbb73112715d553f64eed6f120a8f336305b22751c7b855450801c"
+                sha256sum MODULE.bazel MODULE.bazel.lock
+                sed -n "/^git_override(/,/^)/p" MODULE.bazel
+              } > /ci/candidate/manifest.txt
+              cd /ci/candidate
+              sha256sum wheelos-fast-lio2_*.deb schemas.pb runtime_replay_test.py manifest.txt > SHA256SUMS
+              cd /workspace
+              if tools/bazelw --output_user_root=/ci/cache/output build \
+                --config=release --jobs=2 --nobuild --platforms=//tests:linux_arm64 \
+                --repository_cache=/ci/cache/repository --disk_cache=/ci/cache/disk \
+                //:fast_lio2_deb > /ci/results/arm-platform.log 2>&1; then
+                echo "ARM package was unexpectedly accepted" >&2
+                exit 1
+              fi
+              grep -Fq "Target //:fast_lio2_deb is incompatible" /ci/results/arm-platform.log
+            '
+      - name: Recheck tagged source after the build
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python3 tools/check_build.py --tag "$GITHUB_REF_NAME"
+      - name: Install, upgrade and reinstall on minimal Ubuntu
+        run: |
+          docker run --rm --user 0:0 --entrypoint /bin/bash \
+            -v "$RUNNER_TEMP/fast-ci/candidate:/candidate:ro" \
+            -v "$RUNNER_TEMP/fast-ci/results:/results" \
+            ubuntu@sha256:0a9887931b0e38af2e3487ed39e29436b0535c4f3f52e57745baaf79d1898956 \
+            -euc '
+              cd /candidate
+              sha256sum --check SHA256SUMS
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              dpkg-deb -R /candidate/wheelos-fast-lio2_*.deb /tmp/previous
+              sed -i "s/^Version: .*/Version: 0.0.0~upgrade-test/" /tmp/previous/DEBIAN/control
+              dpkg-deb --build --root-owner-group -Znone /tmp/previous /tmp/previous.deb
+              apt-get install -y --no-install-recommends /tmp/previous.deb
+              test "$(dpkg-query -W -f="\${Version}" wheelos-fast-lio2)" = "0.0.0~upgrade-test"
+              apt-get install -y --no-install-recommends /candidate/wheelos-fast-lio2_*.deb
+              test "$(dpkg-query -W -f="\${Version}" wheelos-fast-lio2)" = "$(dpkg-deb -f /candidate/wheelos-fast-lio2_*.deb Version)"
+              source /opt/wheelos/fast_lio2/bin/setup.bash
+              mainboard --help >/dev/null
+              python3 -c "from pycyber import record; from google.protobuf import descriptor_pb2"
+              for file in /opt/wheelos/fast_lio2/bin/mainboard \
+                          /opt/wheelos/fast_lio2/bin/cyber_recorder \
+                          /opt/wheelos/fast_lio2/lib/libfast_lio2_component.so; do
+                ldd "$file" > /tmp/linked-libraries
+                if grep -F "not found" /tmp/linked-libraries; then exit 1; fi
+              done
+              dpkg-query -W > /results/ubuntu-packages.txt
+              apt-get purge -y wheelos-fast-lio2
+              apt-get install -y --no-install-recommends /candidate/wheelos-fast-lio2_*.deb
+              mainboard --help >/dev/null
+            '
+      - name: Replay the installed candidate in a private runtime
+        run: |
+          docker run --rm --network none --ipc private --shm-size=1g \
+            --ulimit memlock=-1:-1 --security-opt seccomp=unconfined --user 0:0 \
+            -e TEST_UID="$(id -u)" -e TEST_GID="$(id -g)" \
+            -v "$RUNNER_TEMP/fast-ci/candidate:/candidate:ro" \
+            -v "$RUNNER_TEMP/fast-ci/results:/results" --entrypoint /bin/bash \
+            registry.cn-hangzhou.aliyuncs.com/wheelos/core@sha256:74dbb0db55cbb73112715d553f64eed6f120a8f336305b22751c7b855450801c \
+            -euc '
+              cd /candidate
+              sha256sum --check SHA256SUMS
+              dpkg -i /candidate/wheelos-fast-lio2_*.deb
+              exec setpriv --reuid="$TEST_UID" --regid="$TEST_GID" --clear-groups \
+                bash -euc '"'"'
+                  export HOME=/results
+                  source /opt/wheelos/fast_lio2/bin/setup.bash
+                  python3 /candidate/runtime_replay_test.py \
+                    --fast /opt/wheelos/fast_lio2 --schemas /candidate/schemas.pb \
+                    --outdir /results/synthetic
+                '"'"'
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fast-lio2-candidate
+          if-no-files-found: error
+          path: ${{ runner.temp }}/fast-ci/candidate/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fast-lio2-runtime-evidence
+          path: |
+            ${{ runner.temp }}/fast-ci/results/ubuntu-packages.txt
+            ${{ runner.temp }}/fast-ci/results/arm-platform.log
+            ${{ runner.temp }}/fast-ci/results/synthetic/*.log
+            ${{ runner.temp }}/fast-ci/results/synthetic/result.json
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fast-lio2-candidate
+          path: candidate
+      - name: Verify and stage the tested candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd candidate || exit 1
+          sha256sum --check SHA256SUMS
+          commit="$(sed -n 's/^commit: //p' manifest.txt)"
+          test "$commit" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$commit"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+            wheelos-fast-lio2_*.deb SHA256SUMS manifest.txt schemas.pb runtime_replay_test.py

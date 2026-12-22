@@ -4,7 +4,11 @@ load("@wheelos_core//runtime:runtime.bzl", "runtime_module")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["conf/cyber.pb.conf"])
+exports_files([
+    "conf/cyber.pb.conf",
+    "core/include/IKFoM_toolkit/UPSTREAM_LICENSE",
+    "core/include/ikd-Tree/UPSTREAM_LICENSE",
+])
 
 FAST_LIO2_COPTS = [
     "-std=c++17",

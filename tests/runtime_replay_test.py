@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a synthetic stationary room through three isolated product runtimes.
+"""Replay a synthetic stationary room through one installed product runtime.
 
 Run with the FAST runtime's setup.bash sourced, inside an IPC/network-private
 container. This checks installation and replay plumbing, not sensor calibration
@@ -15,7 +15,6 @@ import signal
 import subprocess
 import time
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from pycyber import record
@@ -142,26 +141,6 @@ initial_translation_lidar_to_imu_z: 0.04
 extrinsic_est_en: false
 """
 
-CYBER_CONFIG = """
-transport_conf {
-  shm_conf { notifier_type: "condition" }
-  communication_mode {
-    same_proc: INTRA
-    diff_proc: SHM
-    diff_host: RTPS
-  }
-  slow_consumer_policy: DROP
-}
-run_mode_conf {
-  run_mode: MODE_REALITY
-  clock_mode: MODE_CYBER
-}
-scheduler_conf {
-  routine_num: 100
-  default_proc_num: 1
-}
-"""
-
 
 def stop(process):
     if process.poll() is None:
@@ -175,37 +154,26 @@ def stop(process):
     require(process.returncode == 0, f"process {process.pid}: {process.returncode}")
 
 
-def loaded_libraries(launcher, roots):
-    children = (
-        Path(f"/proc/{launcher.pid}/task/{launcher.pid}/children").read_text().split()
-    )
-    require(len(children) == 2, f"expected two mainboards, got {children}")
+def loaded_libraries(process, root):
     result = {}
-    for pid in children:
-        root = Path(f"/proc/{pid}/exe").resolve().parent.parent
-        require(root in roots, f"mainboard outside selected runtimes: {root}")
-        libraries = {}
-        for line in Path(f"/proc/{pid}/maps").read_text().splitlines():
-            fields = line.split()
-            if len(fields) < 6 or ".so" not in fields[-1]:
-                continue
-            path = Path(fields[-1])
-            libraries.setdefault(path.name, set()).add(str(path))
-        shared = {
-            name: sorted(paths)
-            for name, paths in libraries.items()
-            if "wheelos_Umsgs" in name
-        }
-        require(shared, f"no WheelOS message libraries in mainboard {pid}")
+    require(
+        Path(f"/proc/{process.pid}/exe").resolve().parent.parent == root,
+        "mainboard outside selected runtime",
+    )
+    for line in Path(f"/proc/{process.pid}/maps").read_text().splitlines():
+        fields = line.split()
+        if len(fields) < 6 or "wheelos_Umsgs" not in fields[-1]:
+            continue
+        path = Path(fields[-1])
+        result.setdefault(path.name, set()).add(str(path))
+    require(result, "no WheelOS message libraries in mainboard")
+    require(all(len(paths) == 1 for paths in result.values()), "duplicate message DSO")
+    for paths in result.values():
         require(
-            all(len(paths) == 1 for paths in shared.values()), "duplicate message DSO"
+            Path(next(iter(paths))).is_relative_to(root),
+            f"message library outside product root: {paths}",
         )
-        for paths in shared.values():
-            require(
-                Path(paths[0]).is_relative_to(root),
-                f"message library outside product roots: {paths}",
-            )
-        result[pid] = shared
+    result = {name: sorted(paths) for name, paths in result.items()}
     return result
 
 
@@ -269,47 +237,42 @@ def run(args):
     work.mkdir(parents=True, exist_ok=False)
     pool = schemas(args.schemas)
     make_record(pool, work / "input.record")
-    config = work / "overlay/conf/fast_lio2"
-    config.mkdir(parents=True)
-    (config / "fast_lio2.pb.txt").write_text(CONFIG)
-    poison = work / "poison/conf/fast_lio2"
-    poison.mkdir(parents=True)
-    (poison / "fast_lio2.pb.txt").write_text("must_not_leak_from_launcher: true")
-    common = work / "common/conf"
-    common.mkdir(parents=True)
-    (common / "cyber.pb.conf").write_text(CYBER_CONFIG)
-    # Load the installed driver library without constructing or starting hardware.
-    (work / "driver.dag").write_text(
-        "module_config { module_library: "
-        '"lib/components/vanjeelidar/libvanjeelidar_component.so" }\n'
-    )
+    root = args.fast.resolve()
+    config = work / "fast_lio2.pb.txt"
+    config.write_text(CONFIG)
+    dag = (root / "dag/fast_lio2/fast_lio2.dag").read_text()
+    default_config = '"conf/fast_lio2/fast_lio2.pb.txt"'
+    require(dag.count(default_config) == 1, "unexpected packaged DAG configuration")
+    missing_config = work / "missing-extrinsic.pb.txt"
+    missing_config.write_text("")
+    missing_dag = work / "missing-extrinsic.dag"
+    missing_dag.write_text(dag.replace(default_config, json.dumps(str(missing_config))))
+    dag = dag.replace(default_config, json.dumps(str(config)))
     if args.combined:
-        dag = work / "overlay/dag/fast_lio2/fast_lio2.dag"
-        dag.parent.mkdir(parents=True)
-        dag.write_text(
-            (work / "driver.dag").read_text()
-            + (args.fast / "dag/fast_lio2/fast_lio2.dag").read_text()
-        )
-    config_roots = str(work / "overlay") + ":" + str(work / "common")
-    (work / "mixed.launch").write_text(f"""<cyber>
-<module><name>driver_load_only</name><process_name>driver_load_only</process_name>
-<executable>{escape(str(args.sensor / "bin/commands/mainboard"))}</executable>
-<dag_conf>{escape(str(work / "driver.dag"))}</dag_conf>
-<environment>
-<WHEELOS_CONFIG_ROOT>{escape(str(work / "common"))}</WHEELOS_CONFIG_ROOT>
-</environment></module>
-<module><name>fast_replay</name><process_name>fast_replay</process_name>
-<executable>{escape(str(args.fast / "bin/commands/mainboard"))}</executable>
-<dag_conf>dag/fast_lio2/fast_lio2.dag</dag_conf>
-<environment>
-<WHEELOS_CONFIG_ROOT>{escape(config_roots)}</WHEELOS_CONFIG_ROOT>
-</environment></module></cyber>
-""")
+        dag = 'module_config { module_library: "libvanjeelidar_component.so" }\n' + dag
+    (work / "replay.dag").write_text(dag)
     env = dict(
         os.environ,
-        WHEELOS_CONFIG_ROOT=str(work / "poison") + ":" + str(work / "common"),
+        WHEELOS_RUNTIME_ROOT=str(root),
+        LD_LIBRARY_PATH=str(root / "lib"),
     )
     env.update(CYBER_IP="127.0.0.1", CYBER_DOMAIN_ID="173", GLOG_logtostderr="1")
+    with (work / "missing-extrinsic.log").open("wb") as output:
+        rejected = subprocess.run(
+            [str(root / "bin/mainboard"), "-d", missing_dag],
+            cwd=work,
+            env=env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            timeout=30,
+            check=False,
+        )
+    require(rejected.returncode != 0, "missing extrinsic must reject startup")
+    require(
+        "requires an explicit complete lidar-to-imu extrinsic"
+        in (work / "missing-extrinsic.log").read_text(),
+        "default configuration did not reject missing extrinsic",
+    )
     (work / "invalid.so").write_text("not a shared library")
     (work / "invalid.dag").write_text(
         "module_config { module_library: "
@@ -318,7 +281,7 @@ def run(args):
     )
     with (work / "invalid-library.log").open("wb") as output:
         rejected = subprocess.run(
-            [str(args.core / "bin/commands/mainboard"), "-d", "./invalid.dag"],
+            [str(root / "bin/mainboard"), "-d", str(work / "invalid.dag")],
             cwd=work,
             env=env,
             stdout=output,
@@ -350,7 +313,7 @@ def run(args):
         recorder = start(
             "record",
             [
-                args.sensor / "bin/commands/cyber_recorder",
+                root / "bin/cyber_recorder",
                 "record",
                 "-o",
                 "./output.record",
@@ -362,20 +325,22 @@ def run(args):
                 PREFIX + "/map",
             ],
         )
-        launcher = start(
-            "launch",
-            [args.core / "bin/commands/cyber_launch", "start", "./mixed.launch"],
+        mainboard = start(
+            "mainboard",
+            [root / "bin/mainboard", "-d", work / "replay.dag"],
         )
         deadline = time.monotonic() + 30
-        while "FAST-LIO2 component started." not in (work / "launch.log").read_text():
-            require(launcher.poll() is None, "launcher exited before readiness")
+        while (
+            "FAST-LIO2 component started." not in (work / "mainboard.log").read_text()
+        ):
+            require(mainboard.poll() is None, "mainboard exited before readiness")
             require(time.monotonic() < deadline, "FAST startup timed out")
             time.sleep(0.1)
-        libraries = loaded_libraries(launcher, (args.sensor, args.fast))
+        libraries = loaded_libraries(mainboard, root)
         player = start(
             "play",
             [
-                args.core / "bin/commands/cyber_recorder",
+                root / "bin/cyber_recorder",
                 "play",
                 "-f",
                 "./input.record",
@@ -385,8 +350,8 @@ def run(args):
         )
         require(player.wait(timeout=90) == 0, "record playback failed")
         time.sleep(2)
-        require(launcher.poll() is None, "launcher died during replay")
-        stop(launcher)
+        require(mainboard.poll() is None, "mainboard died during replay")
+        stop(mainboard)
         stop(recorder)
         result = inspect(pool, sorted(work.glob("output.record.*")))
         result["message_libraries"] = libraries
@@ -406,7 +371,7 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("core", "sensor", "fast", "schemas", "outdir"):
+    for name in ("fast", "schemas", "outdir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--combined", action="store_true")
     run(parser.parse_args())

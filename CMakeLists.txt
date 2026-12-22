@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(whl_fast_lio2 VERSION 0.1.0 LANGUAGES CXX)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROJECT_VERSION_FILE LIMIT_COUNT 1)
+project(whl_fast_lio2 VERSION "${PROJECT_VERSION_FILE}" LANGUAGES CXX)
+
+enable_testing()
 
 add_library(whl_fast_lio2_core
   fast_lio2/core/fast_lio2_core.cc
@@ -27,21 +30,25 @@ add_executable(core_contract_smoke
 )
 
 target_link_libraries(core_contract_smoke PRIVATE whl_fast_lio2_core)
+add_test(NAME core_contract_smoke COMMAND core_contract_smoke)
 
 add_executable(scorecard_contract_smoke
   tests/scorecard_contract_smoke.cc
 )
 
 target_link_libraries(scorecard_contract_smoke PRIVATE whl_fast_lio2_core)
+add_test(NAME scorecard_contract_smoke COMMAND scorecard_contract_smoke)
 
 add_executable(map_product_contract_smoke
   tests/map_product_contract_smoke.cc
 )
 
 target_link_libraries(map_product_contract_smoke PRIVATE whl_fast_lio2_core)
+add_test(NAME map_product_contract_smoke COMMAND map_product_contract_smoke)
 
 add_executable(official_pipeline_contract_smoke
   tests/official_pipeline_contract_smoke.cc
 )
 
 target_link_libraries(official_pipeline_contract_smoke PRIVATE whl_fast_lio2_core)
+add_test(NAME official_pipeline_contract_smoke COMMAND official_pipeline_contract_smoke)

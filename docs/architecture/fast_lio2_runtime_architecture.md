@@ -56,17 +56,26 @@ and validation gates.
 
 This source workspace builds the Cyber component and Core's mainboard/recorder
 tools together; it does not require a separate Apollo checkout. Hardware
-drivers and installed/binary-distribution packaging are outside this delivery.
+drivers are separate modules; the standalone Debian package contains the
+FAST-LIO2 runtime and Core tools.
 See the root [README](../../README.md) for the build and replay entry points.
 
+`runtime_module` declares the component and its files independently of
+deployment. A `runtime_product` owns the Core runtime, the shared Cyber
+configuration, and the selected modules; its archive preserves the same
+relocatable layout. This avoids separate copies of middleware and message
+libraries in one process. The standalone deb is a complete product, not an
+SDK or a driver bundle. Compose a single product from module targets when
+drivers and mapping run together.
+
 Source development follows the Sensor Kit convention: `deps.repos` imports
-only the required Core and Msgs `main` branches into ignored `pkgs/`;
-`vcs pull pkgs` updates those checkouts, and `--config=dev` selects both
+only the required pinned Core and Msgs revisions into ignored `pkgs/`;
+`--config=dev` selects both
 through `.bazelrc.dev` module overrides. WheelOS Fast-CDR/Fast-DDS modules use
 the patched eProsima sources published in the WheelOS registry, at the versions
 required by Core. They are not unpatched Git checkouts. Other dependency
-versions must satisfy the upgraded modules' toolchain requirements; the old
-Protobuf override is not retained. Common/Transform and hardware modules are
+versions must satisfy the upgraded modules' toolchain requirements.
+Common/Transform and hardware modules are
 not dependencies of this runtime and are not imported.
 
 Source `bazel-bin/fast_lio2_runtime/bin/setup.bash` in each terminal to select
@@ -80,8 +89,11 @@ The single-worker profile is a tested workaround, not a general Core
 concurrency fix or a real-time throughput qualification. FAST-LIO2 processing
 still runs on the component's separate worker.
 
-Runtime-relative DAG/configuration keys support `WHEELOS_CONFIG_ROOT`
-overlays; explicit absolute and `./` or `../` paths select files directly.
+Runtime-relative DAG/configuration keys resolve under the selected
+`WHEELOS_RUNTIME_ROOT`; explicit absolute paths select external files.
+`./` remains runtime-relative and parent traversal is rejected. For external
+sensor profiles use an absolute DAG with an absolute component config path;
+do not modify the packaged defaults.
 
 Wait for the component's started message and all selected recorder channels
 before playback. Loading the upgraded shared library can outlast a fixed

@@ -26,6 +26,12 @@ case "$(uname -m)" in
     ;;
 esac
 
+readonly BAZELISK_BIN="${XDG_CACHE_HOME:-${HOME}/.cache}/bazelisk/downloads/sha256/${SHA256}/bin/bazel"
+if [[ -x "${BAZELISK_BIN}" ]] &&
+   echo "${SHA256}  ${BAZELISK_BIN}" | sha256sum --status --check; then
+  exec "${BAZELISK_BIN}" "$@"
+fi
+
 if [[ ! -x "${BAZEL_BIN}" ]]; then
   mkdir -p "${CACHE_DIR}"
   readonly DOWNLOAD="${BAZEL_BIN}.download"

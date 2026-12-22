@@ -7,6 +7,8 @@ common --registry=https://bcr.wheelos.cn/
 common --enable_bzlmod
 
 build:release --compilation_mode=opt --strip=always --copt=-O3
+build:release --extra_toolchains=@@rules_foreign_cc+//toolchains:preinstalled_ninja_toolchain
+common:release --lockfile_mode=error
 build:debug --compilation_mode=dbg --copt=-g --copt=-O0
 
 try-import %workspace%/.bazelrc.dev

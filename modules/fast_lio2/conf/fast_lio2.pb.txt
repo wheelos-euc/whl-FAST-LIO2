@@ -26,13 +26,8 @@ max_iteration: 5
 cube_side_length: 2000.0
 mean_acc_norm: 9.81
 roi_enable: false
-initial_rotation_lidar_to_imu_qx: 0.027487
-initial_rotation_lidar_to_imu_qy: -0.032230
-initial_rotation_lidar_to_imu_qz: 0.706574
-initial_rotation_lidar_to_imu_qw: 0.706370
-initial_translation_lidar_to_imu_x: -0.0581
-initial_translation_lidar_to_imu_y: 1.4593
-initial_translation_lidar_to_imu_z: 1.2496
+# Set all seven initial_rotation_lidar_to_imu_q* and
+# initial_translation_lidar_to_imu_* fields for the actual sensor installation.
 max_pending_pointcloud_frames: 2
 max_pending_imu_messages: 20000
 online_refine_time: 1000000000.0
